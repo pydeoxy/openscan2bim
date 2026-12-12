@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+@theme {
+  --color-canvas: #faf9f5;
+  --color-sidebar: #f3f1ea;
+  --color-panel: #ffffff;
+  --color-line: #e7e4da;
+  --color-ink: #262624;
+  --color-muted: #75736c;
+  --color-accent: #c96442;
+  --color-accent-soft: #f4e3da;
+  --color-user: #efece3;
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Georgia, ui-serif, serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Assistant prose: serif body like a reading view, tight lists, readable tables. */
+.answer {
+  font-family: var(--font-serif);
+  font-size: 1.02rem;
+  line-height: 1.65;
+}
+.answer table {
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+}
+.answer code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+}
+
+.scroll-thin::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: #d6d2c6;
+  border-radius: 8px;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+.dot {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}

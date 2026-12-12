@@ -98,7 +98,9 @@ def reconstruct(project: Project, params: dict | None = None, progress: Progress
     p = ReconstructionParams(**{**project.settings.get("reconstruction", {}), **(params or {})})
     progress("Detecting storeys, wall faces, openings, slabs and objects")
     t0 = time.perf_counter()
-    model = reconstruct_model(pc, p, name=project.title)
+    src = project.latest_input("pointcloud")
+    name = Path(src["name"]).stem if src else project.title
+    model = reconstruct_model(pc, p, name=name)
     if stage == "preprocessed":
         model.notes.append("Reconstructed without semantic labels.")
     project.path("model").write_text(json.dumps(model.to_dict(), indent=1), encoding="utf-8")

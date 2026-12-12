@@ -5,9 +5,8 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict, YamlConfigSettingsSource
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,7 +22,14 @@ class LLMSettings(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="OPENSCAN2BIM_", env_nested_delimiter="__")
+    model_config = SettingsConfigDict(env_prefix="OPENSCAN2BIM_", env_nested_delimiter="__",
+                                      yaml_file=ROOT / "config" / "settings.yaml", yaml_file_encoding="utf-8")
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, dotenv_settings,
+                                   file_secret_settings) -> tuple[PydanticBaseSettingsSource, ...]:
+        # Priority: explicit arguments > OPENSCAN2BIM_* environment variables > settings.yaml > defaults
+        return init_settings, env_settings, YamlConfigSettingsSource(settings_cls)
 
     workspace: Path = ROOT / "data" / "workspace"
     checkpoints: Path = ROOT / "checkpoints"
@@ -38,9 +44,7 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    path = ROOT / "config" / "settings.yaml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
-    s = Settings(**(data or {}))
+    s = Settings()
     for name in ("workspace", "checkpoints"):  # relative paths are relative to the repo root
         p = getattr(s, name)
         if not p.is_absolute():
