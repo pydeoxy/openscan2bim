@@ -1,0 +1,73 @@
+[project]
+name = "openscan2bim"
+version = "0.2.0"
+description = "Local, agentic Scan-to-BIM: point cloud -> semantic segmentation -> IFC, driven by a local reasoning LLM."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Deep learning (CUDA 12.8 wheels, see [tool.uv.sources])
+    "torch==2.11.0",
+    "torch-geometric>=2.7",
+    "pyg-lib==0.7.0+pt211cu128",
+    "torchmetrics>=1.6",
+    "loralib>=0.1.2",
+    # Point clouds & geometry
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "scikit-learn>=1.6",
+    "open3d>=0.19",
+    "laspy[lazrs]>=2.5",
+    "pye57>=0.4",
+    "shapely>=2.0",
+    "h5py>=3.12",
+    # BIM
+    "ifcopenshell>=0.8.2",
+    # LLM / agent
+    "ollama>=0.6",
+    "langgraph>=1.0",
+    "langgraph-checkpoint-sqlite>=3.0",
+    "langchain-core>=1.0",
+    "langchain-ollama>=1.0",
+    # Documents (RAG)
+    "pypdf>=5.0",
+    "python-docx>=1.1",
+    # API
+    "fastapi>=0.120",
+    "uvicorn[standard]>=0.34",
+    "python-multipart>=0.0.20",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.7",
+    "pyyaml>=6.0",
+    "matplotlib>=3.9",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "httpx>=0.28", "ruff>=0.9"]
+
+[project.scripts]
+openscan2bim = "openscan2bim.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openscan2bim"]
+
+[tool.uv]
+environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+find-links = ["https://data.pyg.org/whl/torch-2.11.0+cu128.html"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
