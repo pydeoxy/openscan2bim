@@ -4,7 +4,8 @@ config.json
 __pycache__/
 models/
 docs/
-old/data/
+old/
+data/
 .venv/
 *.egg-info/
 .pytest_cache/
