@@ -34,8 +34,15 @@ class StageError(RuntimeError):
     """A user-facing error: the message tells the agent what to do next."""
 
 
-def release_gpu_from_llm() -> None:
-    """Ask Ollama to unload models so GPU-heavy stages get the VRAM (12 GB is shared)."""
+def release_gpu_from_llm(needed_gb: float = 6.5) -> None:
+    """Unload Ollama models if the GPU lacks ``needed_gb`` free for a GPU-heavy stage (12 GB is shared)."""
+    try:
+        import torch
+
+        if not torch.cuda.is_available() or torch.cuda.mem_get_info()[0] / 1e9 >= needed_gb:
+            return
+    except Exception:
+        pass
     try:
         import ollama
 
@@ -78,8 +85,7 @@ def segment(project: Project, checkpoint: str | None = None, progress: Progress 
     if not ckpt.exists():
         raise StageError(f"Checkpoint {ckpt.name} not found. Available: {list_checkpoints()}")
     pc = PointCloud.load_npz(path)
-    progress("Freeing GPU memory from the language model")
-    release_gpu_from_llm()
+    release_gpu_from_llm(needed_gb=6.0)
     progress(f"Running PointNet++ ({ckpt.name}) on {len(pc):,} points")
     res = run_segment(pc, str(ckpt))
     pc.labels = res.labels
@@ -197,7 +203,7 @@ def finetune(project: Project, epochs: int = 25, progress: Progress = _noop) -> 
         raise StageError("Fine-tuning needs a design IFC of the scanned building. Ask the user to attach one.")
     s = get_settings()
     out = s.checkpoints / f"finetuned_{Path(src['name']).stem}_{time.strftime('%Y%m%d_%H%M')}.pth"
-    release_gpu_from_llm()
+    release_gpu_from_llm(needed_gb=8.0)
     res = finetune_from_ifc(src["path"], s.checkpoints / s.base_checkpoint, out, epochs=epochs, progress=progress)
     project.settings["checkpoint"] = out.name
     project.save()

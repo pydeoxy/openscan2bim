@@ -26,8 +26,9 @@ async def open_agent():
 
 
 async def stream_turn(graph, project_id: str, message: str | None = None, resume=None, model: str | None = None,
-                      think: bool | None = None) -> AsyncIterator[dict]:
-    config = {"configurable": {"thread_id": project_id, "project_id": project_id, "model": model, "think": think},
+                      think: bool | None = None, thread_id: str | None = None) -> AsyncIterator[dict]:
+    config = {"configurable": {"thread_id": thread_id or project_id, "project_id": project_id, "model": model,
+                               "think": think},
               "recursion_limit": 40}
     inp = Command(resume=resume) if resume is not None else {"messages": [HumanMessage(message or "")]}
     t0 = time.perf_counter()

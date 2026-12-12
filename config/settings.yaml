@@ -3,8 +3,10 @@
 
 llm:
   host: "http://127.0.0.1:11434"   # local Ollama server
-  model: "qwen3.5:latest"          # 9.7B, Q4_K_M, tools + thinking, ~7 GB VRAM at 16k context
-  alternatives: ["gemma4:e4b"]     # selectable in the UI
+  model: "gemma4:e4b"              # tools + thinking, ~3.2 GB VRAM at 16k ctx: fits next to segmentation
+  alternatives: ["qwen3.5:latest"] # 9.7B, deeper reasoning, ~6 GB VRAM; selectable in the UI
+  # Measured with scripts/eval_agent.py (16 queries, 2026-12-13): gemma4:e4b 100% tool selection,
+  # median 7.2 s/turn; qwen3.5 94%, median 14.8 s/turn.
   think: true                      # show the model's reasoning in the UI
   num_ctx: 16384
   temperature: 0.6

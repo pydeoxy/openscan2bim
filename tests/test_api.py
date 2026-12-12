@@ -19,7 +19,9 @@ def test_projects_and_files(tmp_path, monkeypatch):
         info = c.get(f"/api/projects/{p['id']}").json()
         assert info["inputs"][0]["name"] == "notes.txt"
         assert c.get(f"/api/projects/{p['id']}/files/ifc").status_code == 404
-        assert c.get(f"/api/projects/{p['id']}/viewer/..%2Fproject.json").status_code == 404
+        leak = c.get(f"/api/projects/{p['id']}/viewer/..%2Fproject.json")
+        assert leak.status_code == 404 and '"stages"' not in leak.text
+        assert c.get(f"/api/projects/{p['id']}/viewer/..%5Cproject.json").status_code == 404
         assert c.get(f"/api/projects/{p['id']}/messages").json() == []
         assert c.delete(f"/api/projects/{p['id']}").json()["ok"]
         assert c.get("/api/projects/notanid").status_code == 404

@@ -229,7 +229,9 @@ def list_models(config: RunnableConfig) -> str:
 @guarded
 def finetune_segmentation(config: RunnableConfig, epochs: int = 25) -> str:
     """Fine-tune the segmentation network on a point cloud simulated from the attached design IFC
-    (sim-to-real). Needs user approval: uses the GPU for ~10-20 minutes."""
+    (sim-to-real), so it recognises this building better. Call it directly when the user asks for
+    fine-tuning/training: the app itself shows the user an approve/decline dialog, so do not ask for
+    confirmation or for the number of epochs first (default 25 epochs, ~10-20 minutes of GPU)."""
     decision = interrupt({"type": "approval", "action": "finetune_segmentation",
                           "message": f"Fine-tune the segmentation model for {epochs} epochs on the attached IFC? "
                                      "This takes the GPU for roughly 10-20 minutes."})

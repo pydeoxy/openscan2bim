@@ -245,6 +245,8 @@ if FRONTEND.exists():
 
     @app.get("/{path:path}")
     def spa(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(404, "Not found")
         f = FRONTEND / path
         if path and f.is_file() and FRONTEND in f.resolve().parents:
             return FileResponse(f)

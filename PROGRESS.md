@@ -4,7 +4,7 @@ Branch: `openscan2bim`. Resume by reading this file and continuing with the firs
 
 ## Decisions (approved 2026-12-12)
 - Name: **openscan2bim**. Web search removed (strictly local).
-- LLM via Ollama: `qwen3.5:latest` (9.7B Q4, tools + thinking) default, `gemma4:e4b` alternative.
+- LLM via Ollama: `gemma4:e4b` default (changed after eval; 3.2 GB VRAM), `qwen3.5:latest` alternative.
 - Agent: LangGraph. UI: React + Vite + Tailwind (Node.js), FastAPI backend with SSE.
 - Hardware budget: RTX 4000 Ada 12 GB, 32 GB RAM. GPU stages unload the LLM first.
 
@@ -29,16 +29,23 @@ Branch: `openscan2bim`. Resume by reading this file and continuing with the firs
 - [x] LangGraph agent with 16 typed tools, SQLite checkpointer, event runner (`agent/graph.py`, `agent/runner.py`)
 - [x] Human approval (interrupt) for fine-tuning
 - [x] Local RAG over project documents (Qwen3-Embedding via Ollama) (`rag.py`)
-- [ ] Tool-calling eval script with the original test queries
+- [x] Tool-calling eval (`scripts/eval_agent.py`): gemma4:e4b 100% / 7.2 s, qwen3.5 94% / 14.8 s -> gemma4 is now default
 
-## Phase 4 — API + UI ⏳
-- [ ] FastAPI: projects, uploads, chat SSE, artifacts, viewer buffers, static frontend
-- [ ] React UI: sidebar (projects), chat with thinking/tool cards, model picker, drag-drop, right panel (3D viewer, plan, report)
+## Phase 4 — API + UI ✅
+- [x] FastAPI: projects, uploads, link local files, chat SSE, approvals, artifacts, viewer buffers, static frontend
+- [x] React UI: sidebar, chat with thinking/tool cards, model picker, drag-drop, side panel (3D viewer, plan, report, files)
+- [x] Verified end-to-end in headless Edge: full workflow from chat in ~95 s
 
-## Phase 5 — docs ⏳
-- [ ] README rewrite, run instructions, limitations
+## Phase 5 — docs ✅
+- [x] README rewrite, run instructions, limitations
 
 ## Known limitations / notes
 - Door/window *semantic* detection is limited by the PointNet++ model (it rarely predicts window/door); geometric lintel-gap detection fills in doors.
 - `checkpoints/pointnet2_smartlab_sim_finetuned.pth` had uncommitted local changes before this work; left unstaged on purpose.
 - `ifctester` (IDS) not installed: its `odfpy` dependency failed to build in this sandbox.
+
+## Possible next steps
+- Window detection from geometry (holes in wall faces at sill height), curved walls, stairs, multi-storey tuning
+- Newer segmentation backbone (e.g. Point Transformer V3) if its CUDA extensions become installable on Windows
+- IDS validation with `ifctester` (blocked here by an `odfpy` build issue)
+- Git LFS for `checkpoints/*.pth`; rename the GitHub repository to `openscan2bim`

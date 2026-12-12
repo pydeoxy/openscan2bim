@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class LLMSettings(BaseModel):
     host: str = "http://127.0.0.1:11434"
-    model: str = "qwen3.5:latest"
-    alternatives: list[str] = ["gemma4:e4b"]
+    model: str = "gemma4:e4b"
+    alternatives: list[str] = ["qwen3.5:latest"]
     think: bool = True
     num_ctx: int = 16384
     temperature: float = 0.6
