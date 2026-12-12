@@ -24,11 +24,11 @@ Branch: `openscan2bim`. Resume by reading this file and continuing with the firs
 - [x] Workspace/projects, pipeline stages, viewer binary exports (`workspace.py`, `pipeline.py`, `viewer.py`)
 - [x] Synthetic-room regression tests (`tests/test_scan2bim.py`, 9 passing)
 
-## Phase 3 — agent ⏳
-- [ ] Ollama client + VRAM handling, model list
-- [ ] LangGraph ReAct agent with typed tools, SQLite checkpointer, streaming events (thinking, tool calls, progress)
-- [ ] Human approval for long jobs (fine-tuning)
-- [ ] Local RAG over project documents (Qwen3-Embedding via Ollama)
+## Phase 3 — agent ✅
+- [x] Ollama (qwen3.5) via langchain-ollama, reasoning stream, LLM unloaded before GPU stages
+- [x] LangGraph agent with 16 typed tools, SQLite checkpointer, event runner (`agent/graph.py`, `agent/runner.py`)
+- [x] Human approval (interrupt) for fine-tuning
+- [x] Local RAG over project documents (Qwen3-Embedding via Ollama) (`rag.py`)
 - [ ] Tool-calling eval script with the original test queries
 
 ## Phase 4 — API + UI ⏳
