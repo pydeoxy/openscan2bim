@@ -10,7 +10,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from openscan2bim.config import get_settings
+from openscan2bim.config import ROOT, get_settings
 
 STAGE_FILES = {
     "preprocessed": "preprocessed.npz",
@@ -22,6 +22,24 @@ STAGE_FILES = {
     "report": "report.md",
 }
 PIPELINE_ORDER = ["preprocessed", "segmented", "model", "ifc", "qa"]
+
+
+# project.json stores paths inside the repository relative to it, so the folder can be moved or renamed.
+def _to_disk(path: str) -> str:
+    try:
+        return Path(path).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path
+
+
+def _from_disk(path: str) -> str:
+    return path if Path(path).is_absolute() else str(ROOT / path)
+
+
+def _map_paths(data: dict, fn) -> dict:
+    data["inputs"] = [{**i, "path": fn(i["path"])} for i in data.get("inputs", [])]
+    data["stages"] = {k: {**v, "path": fn(v["path"])} if "path" in v else v for k, v in data.get("stages", {}).items()}
+    return data
 
 
 @dataclass
@@ -79,7 +97,8 @@ class Project:
     def save(self) -> None:
         self.updated = time.time()
         self.dir.mkdir(parents=True, exist_ok=True)
-        (self.dir / "project.json").write_text(json.dumps(asdict(self), indent=1), encoding="utf-8")
+        data = _map_paths(asdict(self), _to_disk)
+        (self.dir / "project.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
 
     def status(self) -> dict:
         return {
@@ -112,14 +131,18 @@ def load_project(pid: str) -> Project:
     f = get_settings().workspace / pid / "project.json"
     if not f.exists():
         raise KeyError(pid)
-    return Project(**json.loads(f.read_text(encoding="utf-8")))
+    return _read(f)
+
+
+def _read(f: Path) -> Project:
+    return Project(**_map_paths(json.loads(f.read_text(encoding="utf-8")), _from_disk))
 
 
 def list_projects() -> list[Project]:
     out = []
     for f in get_settings().workspace.glob("*/project.json"):
         try:
-            out.append(Project(**json.loads(f.read_text(encoding="utf-8"))))
+            out.append(_read(f))
         except Exception:
             continue
     return sorted(out, key=lambda p: -p.updated)
