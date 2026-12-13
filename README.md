@@ -119,8 +119,7 @@ src/openscan2bim/
   viewer.py       binary buffers for the 3D viewer
   rag.py          local document search
 frontend/         React + Vite + Tailwind + three.js
-checkpoints/      PointNet++ weights (S3DIS-pretrained and SmartLab fine-tuned)
-research/         original training/analysis notebooks (they use the pre-2026 module layout)
+checkpoints/      PointNet++ weights (S3DIS-pretrained base and SmartLab fine-tuned default)
 tests/            synthetic-room regression tests, API tests
 scripts/          agent evaluation
 ```
@@ -137,4 +136,4 @@ scripts/          agent evaluation
 
 This repository started as *llm_pc_bim*, a proof of concept combining Haystack pipelines, a Gradio chat and PointNet++
 segmentation. The 2026 rewrite added the full reconstruction-to-IFC workflow, the agent, the new UI and a CUDA environment.
-The earlier code is in the git history.
+The earlier code and the original training notebooks are in the git history.

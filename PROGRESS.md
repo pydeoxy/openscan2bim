@@ -10,7 +10,7 @@ Branch: `openscan2bim`. Resume by reading this file and continuing with the firs
 
 ## Phase 1 — foundation ✅
 - [x] `uv` + `pyproject.toml`, torch 2.11 + cu128, PyG 2.8 + pyg-lib (torch-cluster no longer needed)
-- [x] Layout: `src/openscan2bim`, `research/` (old notebooks), `checkpoints/`, `tests/`
+- [x] Layout: `src/openscan2bim`, `checkpoints/`, `tests/` (`research/` notebooks and unused checkpoints moved to the git-ignored `old/` on 2026-12-13)
 - [x] Legacy Haystack/Gradio code removed (in git history)
 
 ## Phase 2 — scan-to-BIM library ✅
