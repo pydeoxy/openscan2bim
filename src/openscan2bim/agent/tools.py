@@ -227,14 +227,15 @@ def list_models(config: RunnableConfig) -> str:
 
 @tool
 @guarded
-def finetune_segmentation(config: RunnableConfig, epochs: int = 25) -> str:
-    """Fine-tune the segmentation network on a point cloud simulated from the attached design IFC
-    (sim-to-real), so it recognises this building better. Call it directly when the user asks for
-    fine-tuning/training: the app itself shows the user an approve/decline dialog, so do not ask for
-    confirmation or for the number of epochs first (default 25 epochs, ~10-20 minutes of GPU)."""
+def finetune_segmentation(config: RunnableConfig, epochs: int = 30) -> str:
+    """Fine-tune the segmentation network on this project's own scan so it recognises this building better.
+    Training labels come from the reconstruction (reconstructed first if needed); an attached design IFC is
+    used as extra evidence but is not required. Call it directly when the user asks for fine-tuning/training:
+    the app itself shows the user an approve/decline dialog, so do not ask for confirmation or for the number
+    of epochs first (default 30 epochs, ~5-10 minutes of GPU). Afterwards run segmentation again."""
     decision = interrupt({"type": "approval", "action": "finetune_segmentation",
-                          "message": f"Fine-tune the segmentation model for {epochs} epochs on the attached IFC? "
-                                     "This takes the GPU for roughly 10-20 minutes."})
+                          "message": f"Fine-tune the segmentation model for {epochs} epochs on this scan? "
+                                     "This takes the GPU for roughly 5-10 minutes."})
     if not (decision is True or (isinstance(decision, dict) and decision.get("approved"))):
         return _result({"cancelled": "The user declined fine-tuning."})
     return _result(P.finetune(_project(config), epochs, progress=_progress("finetune_segmentation")))

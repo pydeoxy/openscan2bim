@@ -1,7 +1,7 @@
 """Scan-to-BIM stages operating on a project workspace. Each returns a JSON-friendly dict.
 
 ingest -> preprocess -> segment -> reconstruct -> export_ifc -> quality_check
-(+ finetune_from_ifc, edit_model, run_full)
+(+ finetune on the scan itself, edit_model, run_full)
 """
 
 from __future__ import annotations
@@ -195,21 +195,47 @@ def edit_model(project: Project, element_id: str, changes: dict | None = None, d
     raise StageError(f"No element with id {element_id}. Use get_model to list ids.")
 
 
-def finetune(project: Project, epochs: int = 25, progress: Progress = _noop) -> dict:
-    from openscan2bim.segmentation.finetune import finetune_from_ifc
+def finetune(project: Project, epochs: int = 30, progress: Progress = _noop) -> dict:
+    """Fine-tune segmentation on this project's own scan, labelled from its reconstruction.
 
+    A design IFC is optional: when attached it is registered to the scan, confirms which faces are walls and
+    adds its doors and windows. The new checkpoint becomes the project's; segmentation must be re-run.
+    """
+    from openscan2bim.scan2bim.register import register_ifc
+    from openscan2bim.segmentation.finetune import finetune_on_scan
+    from openscan2bim.segmentation.pseudo_label import pseudo_labels
+
+    if not project.has("model"):
+        progress("No reconstruction yet: reconstructing first, its geometry provides the training labels")
+        reconstruct(project, progress=progress)
+    stage = "segmented" if project.has("segmented") else "preprocessed"
+    pc = PointCloud.load_npz(_require(project, stage, "Run preprocessing first."))
+    model = load_model(project)
     src = project.latest_input("ifc")
-    if not src:
-        raise StageError("Fine-tuning needs a design IFC of the scanned building. Ask the user to attach one.")
+    reg = None
+    if src:
+        progress(f"Registering {src['name']} to the scan")
+        floor_z = min(s.elevation for s in model.storeys)
+        reg = register_ifc(src["path"], pc, floor_z)
+        if reg.fitness < 0.2 or reg.rmse > 0.06:
+            progress(f"Registration too weak (fitness {reg.fitness}, rmse {reg.rmse} m); not using the IFC")
+            reg = None
+    progress("Labelling the scan from the reconstruction")
+    labels = pseudo_labels(pc, model, src["path"] if reg else None, reg, teacher=pc.labels)
     s = get_settings()
-    out = s.checkpoints / f"finetuned_{Path(src['name']).stem}_{time.strftime('%Y%m%d_%H%M')}.pth"
+    out = s.checkpoints / f"finetuned_scan_{project.id}_{time.strftime('%Y%m%d_%H%M')}.pth"
     release_gpu_from_llm(needed_gb=8.0)
-    res = finetune_from_ifc(src["path"], s.checkpoints / s.base_checkpoint, out, epochs=epochs, progress=progress)
+    res = finetune_on_scan(pc.xyz, labels, s.checkpoints / s.base_checkpoint, out, epochs=epochs, progress=progress)
     project.settings["checkpoint"] = out.name
     project.save()
-    last = res["history"][-1]
-    return {"summary": f"Fine-tuned {epochs} epochs on {src['name']} (val mIoU {last['miou']:.3f}). "
-                       f"This project now segments with {out.name}.", "checkpoint": out.name,
+    scored = [h for h in res["history"] if "miou" in h]
+    score = f" (held-out mIoU {scored[-1]['miou']:.3f})" if scored else ""
+    used = f" and {src['name']}" if reg else ""
+    return {"summary": f"Fine-tuned {epochs} epochs on this scan's reconstruction{used}{score}. "
+                       f"This project now segments with {out.name}; run segmentation again to use it.",
+            "checkpoint": out.name, "labelled_points": int((labels >= 0).sum()),
+            "registration": None if reg is None else {"fitness": reg.fitness, "rmse_m": reg.rmse,
+                                                      "rotation_deg": reg.rotation_deg, "mirrored": reg.mirrored},
             "minutes": round(res["seconds"] / 60, 1)}
 
 

@@ -128,12 +128,12 @@ def write_ifc(model: BuildingModel, path: str | Path, author: str = "OpenScan2BI
         rep = ifcopenshell.api.geometry.add_slab_representation(f, context=body, depth=s.thickness, polyline=poly)
         ifcopenshell.api.geometry.assign_representation(f, product=e, representation=rep)
         place(e, _placement(0, 0, z), storeys[st.id])
-        pset(e, Confidence=s.confidence)
+        pset(e, Confidence=s.confidence, Role=s.role)
         contained[st.id].append(e)
         counts[cls] = counts.get(cls, 0) + 1
 
-        if s.kind == "floor":
-            space = ifcopenshell.api.root.create_entity(f, ifc_class="IfcSpace", name=f"Space {st.name}")
+        if s.kind == "floor" and s.role == "main":
+            space =ifcopenshell.api.root.create_entity(f, ifc_class="IfcSpace", name=f"Space {st.name}")
             rep = ifcopenshell.api.geometry.add_slab_representation(f, context=body, depth=st.height, polyline=poly)
             ifcopenshell.api.geometry.assign_representation(f, product=space, representation=rep)
             ifcopenshell.api.aggregate.assign_object(f, products=[space], relating_object=storeys[st.id])

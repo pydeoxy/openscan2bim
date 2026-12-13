@@ -125,3 +125,152 @@ def test_quality_check(result):
     qa, dist = deviation_analysis(result["pre"], result["ifc"]["path"])
     assert qa.coverage > 0.9
     assert qa.median < 0.02
+
+
+# ---------------------------------------------------------------------------------------------
+# Second room: openings classified by sill, occlusion, furniture faces and multi-level floor/ceiling.
+# 8 x 6 m, ceiling 3 m. Raised floor (0.22 m) over x 5..8, y 0..3; suspended ceiling (2.6 m) over
+# x 0..3, y 3..6. South wall: window x 1..2.2, sill 0.9, head 2.1. North wall: door x 5..6.
+# East wall: hidden behind a board 0.1 m in front of it (y 3.5..5, z 0.8..2.0). Free-standing
+# cabinet 1.5 x 0.6 x 1.8 m. The room is scanned from inside only.
+# ---------------------------------------------------------------------------------------------
+def features_room() -> PointCloud:
+    raised = lambda x, y: (x > 5) & (y < 3)
+    low_ceiling = lambda x, y: (x < 3) & (y > 3)
+    floor = plane(0, 8, 0, 6, lambda u, v: np.c_[u, v, np.where(raised(u, v), 0.22, 0.0)])
+    ceiling = plane(0, 8, 0, 6, lambda u, v: np.c_[u, v, np.where(low_ceiling(u, v), 2.6, 3.0)])
+    step = np.concatenate([plane(0, 3, 0, 0.22, lambda u, v: np.c_[np.full_like(u, 5.0), u, v]),
+                           plane(5, 8, 0, 0.22, lambda u, v: np.c_[u, np.full_like(u, 3.0), v])])
+    drop = np.concatenate([plane(3, 6, 2.6, 3.0, lambda u, v: np.c_[np.full_like(u, 3.0), u, v]),
+                           plane(0, 3, 2.6, 3.0, lambda u, v: np.c_[u, np.full_like(u, 3.0), v])])
+    south = plane(0, 8, 0, 3, lambda u, v: np.c_[u, np.zeros_like(u), v])
+    south = south[~((south[:, 0] > 1) & (south[:, 0] < 2.2) & (south[:, 2] > 0.9) & (south[:, 2] < 2.1))]
+    north = plane(0, 8, 0, 3, lambda u, v: np.c_[u, np.full_like(u, 6.0), v])
+    north = north[~((north[:, 0] > 5) & (north[:, 0] < 6) & (north[:, 2] < 2.1))]
+    west = plane(0, 6, 0, 3, lambda u, v: np.c_[np.zeros_like(u), u, v])
+    east = plane(0, 6, 0, 3, lambda u, v: np.c_[np.full_like(u, 8.0), u, v])
+    hidden = (east[:, 1] > 3.5) & (east[:, 1] < 5) & (east[:, 2] > 0.8) & (east[:, 2] < 2.0)
+    east = east[~hidden]
+    board = plane(3.5, 5, 0.8, 2.0, lambda u, v: np.c_[np.full_like(u, 7.9), u, v])
+    x0, x1, y0, y1, h = 1.5, 3.0, 4.2, 4.8, 1.8  # cabinet (inside the suspended-ceiling area, away from walls)
+    cabinet = np.concatenate([
+        plane(x0, x1, 0, h, lambda u, v: np.c_[u, np.full_like(u, y0), v]),
+        plane(x0, x1, 0, h, lambda u, v: np.c_[u, np.full_like(u, y1), v]),
+        plane(y0, y1, 0, h, lambda u, v: np.c_[np.full_like(u, x0), u, v]),
+        plane(y0, y1, 0, h, lambda u, v: np.c_[np.full_like(u, x1), u, v]),
+        plane(x0, x1, y0, y1, lambda u, v: np.c_[u, v, np.full_like(u, h)])])
+    xyz = np.concatenate([floor, ceiling, step, drop, south, north, west, east, board, cabinet])
+    under_cabinet = (xyz[:, 0] > x0) & (xyz[:, 0] < x1) & (xyz[:, 1] > y0) & (xyz[:, 1] < y1) & (xyz[:, 2] < 0.01)
+    return PointCloud(xyz[~under_cabinet])
+
+
+@pytest.fixture(scope="module")
+def features(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("features")
+    pre, _ = preprocess(features_room(), voxel=0.03, align=False)
+    model = reconstruct(pre)
+    ifc = write_ifc(model, tmp / "features.ifc")
+    return {"pre": pre, "model": model, "ifc": ifc}
+
+
+def _wall_near(model, axis: int, value: float):
+    return [w for w in model.walls if abs(w.start[axis] - w.end[axis]) < 0.05 and abs(w.start[axis] - value) < 0.25]
+
+
+def _shift(model):
+    """Preprocessing centres the cloud; walls are compared in that frame."""
+    return np.array(model.to_source)[:3, 3]
+
+
+def test_window_classified_by_sill(features):
+    m = features["model"]
+    oy = -_shift(m)[1]  # y of the south wall face in the centred frame
+    south = _wall_near(m, 1, oy - 0.1)
+    assert south, "south wall missing"
+    wins = [o for o in m.openings if o.kind == "window" and o.wall in {w.id for w in south}]
+    assert len(wins) == 1
+    assert abs(wins[0].sill - 0.9) < 0.15 and abs(wins[0].width - 1.2) < 0.15 and abs(wins[0].height - 1.2) < 0.2
+
+
+def test_door_and_no_opening_behind_board(features):
+    m = features["model"]
+    sx, sy, _ = -_shift(m)
+    north = {w.id for w in _wall_near(m, 1, sy + 6.1)}
+    east = {w.id for w in _wall_near(m, 0, sx + 8.1)}
+    doors = [o for o in m.openings if o.kind == "door"]
+    assert len(doors) == 1 and doors[0].wall in north and abs(doors[0].width - 1.0) < 0.15
+    assert not [o for o in m.openings if o.wall in east], "a gap hidden behind a board is not an opening"
+
+
+def test_furniture_face_is_not_a_wall(features):
+    m = features["model"]
+    sx, sy, _ = -_shift(m)
+    for w in m.walls:  # no wall may run through the cabinet
+        mid = (np.add(w.start, w.end) / 2) - [sx, sy]
+        assert not (1.3 < mid[0] < 3.2 and 4.0 < mid[1] < 5.0), w
+
+
+def test_raised_floor_and_suspended_ceiling(features):
+    import shapely
+
+    m = features["model"]
+    base = m.storeys[0].elevation
+    raised = [s for s in m.slabs if s.role == "raised"]
+    low = [s for s in m.slabs if s.role == "suspended"]
+    assert len(raised) == 1 and abs(raised[0].z - base - 0.22) < 0.03
+    assert 7 < shapely.Polygon(raised[0].polygon).area < 11  # 3 x 3 m
+    assert len(low) == 1 and abs(low[0].z - base - 2.6) < 0.03
+    assert 7 < shapely.Polygon(low[0].polygon).area < 11
+
+
+def test_ifc_has_window_and_extra_slabs(features):
+    import ifcopenshell
+
+    f = ifcopenshell.open(features["ifc"]["path"])
+    assert len(f.by_type("IfcWindow")) == 1
+    assert len(f.by_type("IfcSlab")) == 2 and len(f.by_type("IfcCovering")) == 2
+    assert len(f.by_type("IfcSpace")) == 1
+
+
+def test_quality_check_reverse_support(features):
+    qa, _ = deviation_analysis(features["pre"], features["ifc"]["path"])
+    assert 0.3 < qa.model_support <= 1.0
+    assert "backed by scan points" in qa.summary()
+    walls = [e for e in qa.elements if e.ifc_class == "IfcWall"]
+    assert walls and all(e.support > 0.2 for e in walls)
+
+
+def test_pseudo_labels_from_reconstruction(features):
+    from openscan2bim.segmentation.labels import NAME_TO_ID as ID
+    from openscan2bim.segmentation.pseudo_label import pseudo_labels
+
+    pc, m = features["pre"], features["model"]
+    lab = pseudo_labels(pc, m)
+    sx, sy, _ = -_shift(m)
+    x, y, z = pc.xyz[:, 0] - sx, pc.xyz[:, 1] - sy, pc.xyz[:, 2] - m.storeys[0].elevation
+    raised = (x > 5.3) & (x < 7.7) & (y > 0.3) & (y < 2.7) & (np.abs(z - 0.22) < 0.02)
+    low = (x > 0.3) & (x < 2.7) & (y > 3.3) & (y < 4.0) & (np.abs(z - 2.6) < 0.02)
+    assert (lab[raised] == ID["floor"]).mean() > 0.9
+    assert (lab[low] == ID["ceiling"]).mean() > 0.9
+    west = (np.abs(x) < 0.02) & (z > 0.5) & (z < 2.5)
+    assert (lab[west] == ID["wall"]).mean() > 0.9
+    window_frame = (np.abs(y) < 0.02) & (x > 1.0) & (x < 2.2) & (z > 0.5) & (z < 0.85)  # sill wall below window
+    assert (lab[window_frame] == ID["wall"]).mean() > 0.5
+    cabinet = (x > 1.48) & (x < 3.02) & (y > 4.18) & (y < 4.82) & (z > 0.3) & (z < 1.7)  # its side faces
+    assert (lab[cabinet] == ID["clutter"]).mean() > 0.9
+    assert ((lab >= 0).mean()) > 0.6
+
+
+def test_register_ifc_to_scan(features):
+    from scipy.spatial import cKDTree
+
+    from openscan2bim.scan2bim.register import ifc_wall_samples, register_ifc
+
+    pc, m = features["pre"], features["model"]
+    reg = register_ifc(features["ifc"]["path"], pc, m.storeys[0].elevation)
+    assert reg.fitness > 0.3 and reg.rmse < 0.03
+    walls = reg.apply(ifc_wall_samples(features["ifc"]["path"]))
+    vertical = pc.xyz[np.abs(pc.normals[:, 2]) < 0.3]
+    d, _ = cKDTree(vertical[:, :2]).query(walls[:, :2], k=1)
+    # The inner face of every wall lands on the scan; outer faces and tops are 0.2 m away by construction.
+    assert (d < 0.03).mean() > 0.3

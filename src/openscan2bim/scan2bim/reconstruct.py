@@ -23,6 +23,7 @@ from openscan2bim.scan2bim.cloud import PointCloud
 from openscan2bim.segmentation.labels import NAME_TO_ID
 
 WALLISH = [NAME_TO_ID[n] for n in ("wall", "window", "door", "board", "column")]
+DOOR_MAX_HEAD = 2.6  # m above the storey floor; a door's lintel shows up below this
 
 
 # ---------------------------------------------------------------------------------------------
@@ -76,6 +77,7 @@ class Slab:
     z: float  # top of floor slab / underside of ceiling
     thickness: float
     confidence: float
+    role: str = "main"  # main | raised (raised floor) | suspended (lowered ceiling)
 
 
 @dataclass
@@ -145,6 +147,12 @@ class ReconstructionParams:
     snap_distance: float = 0.6  # extend wall ends up to this to meet another wall
     slab_thickness: float = 0.2
     grid: float = 0.1  # slab occupancy grid (m)
+    min_wall_top: float = 2.0  # a wall face must be continuous from here to 0.4 m higher (furniture stops lower)
+    pair_min_overlap_long: float = 0.4  # paired faces must overlap this share of the longer face
+    level_min_share: float = 0.03  # a secondary floor/ceiling height needs this share of horizontal points
+    level_min_area: float = 1.5  # m2, smallest raised-floor / lowered-ceiling region
+    door_max_sill: float = 0.3  # openings starting higher than this above the floor are windows
+    max_occluded: float = 0.5  # reject a face gap when objects in front of the wall cover more of it than this
 
 
 # ---------------------------------------------------------------------------------------------
@@ -233,7 +241,8 @@ class _Face:
     coverage: float
     semantic: float
     count: int
-    gaps: list[tuple[float, float]]  # merged gaps (t0, t1) that look like door openings
+    openings: list[dict]  # {t0, t1 (along the face), kind, sill, height} found in the face occupancy
+    weak: bool = False  # empty just above furniture height: kept only where it continues a wall line
 
 
 def _dominant_directions(normals: np.ndarray, min_share=0.06, max_dirs=6) -> list[float]:
@@ -285,7 +294,22 @@ def _faces_for_storey(pc: PointCloud, st: Storey, p: ReconstructionParams) -> li
             d0 = float(np.median(d[band]))
             faces.extend(_split_face(theta, d0, 0, t[band], P[band, 2],
                                      None if L is None else L[band], st, p))
-    return faces
+    return _drop_isolated_weak_faces(faces)
+
+
+def _drop_isolated_weak_faces(faces: list[_Face], reach: float = 0.15) -> list[_Face]:
+    """Keep a weak face (nothing just above furniture height) only if wall faces continue it at both ends.
+
+    A cabinet under a bulkhead and a wall niche with a tall window look alike in their own plane; the niche is
+    part of a wall line (neighbouring faces end where it starts), the cabinet stands on its own.
+    """
+    strong = [f for f in faces if not f.weak]
+
+    def joined(f: _Face, t: float) -> bool:
+        return any(abs(g.theta - f.theta) < 1e-6 and abs(g.d - f.d) < reach
+                   and min(abs(g.t0 - t), abs(g.t1 - t)) < reach for g in strong)
+
+    return strong + [f for f in faces if f.weak and joined(f, f.t0) and joined(f, f.t1)]
 
 
 def _split_face(theta, d0, sgn, t, z, lab, st: Storey, p: ReconstructionParams) -> list[_Face]:
@@ -303,42 +327,80 @@ def _split_face(theta, d0, sgn, t, z, lab, st: Storey, p: ReconstructionParams) 
     segs = _runs(filled)
     # Merge segments separated by small gaps; remember door-like gaps (open below, closed above).
     merged: list[list] = []
+    head0, head1 = int(1.9 / zc), min(round(DOOR_MAX_HEAD / zc), nz)
+
+    def lintel_over(g0: int, g1: int) -> bool:
+        # A doorway under a suspended ceiling shows only a short lintel, too little to fill its columns.
+        return head0 < head1 and bool(occ[g0:g1, head0:head1].any(axis=1).mean() > 0.6)
+
     for a, b in segs:
-        if merged and (a - merged[-1][1]) * cell < p.gap_merge:
+        gap = (a - merged[-1][1]) * cell if merged else math.inf
+        if merged and (gap < p.gap_merge or (gap <= 2.5 and lintel_over(merged[-1][1], a))):
             gap = (merged[-1][1], a)
             merged[-1][1] = b
             merged[-1][2].append(gap)
         else:
             merged.append([a, b, []])
     out = []
-    lintel_z = int(2.1 / zc)
-    for a, b, gaps in merged:
+    # Walls run up to the ceiling; cabinets, radiators and other furniture faces stop well below it. Test a band
+    # just above furniture height rather than the face's top, which a bulkhead in the same plane can supply.
+    top = min(p.min_wall_top, st.height - 0.5)
+    band = slice(int(top / zc), max(int((top + 0.4) / zc), int(top / zc) + 1))
+    for a, b, _gaps in merged:
         length = (b - a) * cell
         if length < p.min_wall_length:
             continue
         cov = float(occ[a:b, :nz].mean())
         if cov < p.min_wall_coverage * 0.5:
             continue
+        weak = bool(occ[a:b, band].any(axis=1).mean() < 0.3)
         in_seg = (ti >= a) & (ti < b)
         sem = float(np.isin(lab[in_seg], WALLISH).mean()) if lab is not None else 0.5
         # Tall, well covered faces are walls even if the classifier disagrees; weak ones need labels.
         if cov < p.min_wall_coverage and sem < 0.3:
             continue
-        door_gaps = []
-        # Door: columns empty below 2 m but with a lintel / wall above the door head.
-        low = occ[a:b, :int(2.0 / zc)].mean(axis=1)
-        high = occ[a:b, lintel_z + 1:nz].mean(axis=1) if lintel_z + 1 < nz else np.zeros(b - a)
-        for r0, r1 in _runs((low < 0.1) & (high > 0.3)):
-            if 0.6 <= (r1 - r0) * cell <= 2.0:
-                door_gaps.append((t_lo + (a + r0) * cell, t_lo + (a + r1) * cell))
-        for g0, g1 in gaps:
-            width = (g1 - g0) * cell
-            if 0.6 <= width <= 2.0 and lintel_z < nz:
-                above = occ[max(g0 - 1, 0):g1 + 1, lintel_z:nz].mean()
-                if above > 0.3:
-                    door_gaps.append((t_lo + g0 * cell, t_lo + g1 * cell))
-        out.append(_Face(theta, d0, sgn, t_lo + a * cell, t_lo + b * cell, cov, sem, int(in_seg.sum()), door_gaps))
+        openings = [{**o, "t0": t_lo + (a + o["c0"]) * cell, "t1": t_lo + (a + o["c1"]) * cell}
+                    for o in _face_openings(occ[a:b, :nz], zc, cell, p)]
+        out.append(_Face(theta, d0, sgn, t_lo + a * cell, t_lo + b * cell, cov, sem, int(in_seg.sum()), openings,
+                         weak))
     return out
+
+
+def _face_openings(occ: np.ndarray, zc: float, cell: float, p: ReconstructionParams) -> list[dict]:
+    """Doors and windows in a wall face from its occupancy grid (columns along the face x height cells).
+
+    An opening is a run of columns whose largest empty vertical interval is at least 0.8 m tall and has wall
+    above it (lintel). Glass returns few points, so windows look like this too: an interval that starts
+    above ``door_max_sill`` with wall below it (the sill) is a window, one that starts at the floor (or at a
+    raised-floor threshold) is a door. Sill and head heights are measured, not assumed.
+    """
+    ncol, nz = occ.shape
+    if nz < 10:
+        return []
+    # Ignore single stray returns (glass, door leaves); OR keeps the border cells that closing erodes.
+    empty = ~occ | ndimage.binary_closing(~occ, structure=np.ones((1, 3)))
+    start = np.full(ncol, -1)
+    end = np.full(ncol, -1)
+    for c in range(ncol):
+        runs = [(r0, r1) for r0, r1 in _runs(empty[c]) if r1 < nz and occ[c, r1:].any()]  # wall above
+        if runs:
+            r0, r1 = max(runs, key=lambda r: r[1] - r[0])
+            if (r1 - r0) * zc >= 0.8:
+                start[c], end[c] = r0, r1
+    found = []
+    for c0, c1 in _runs(start >= 0):
+        s0, s1 = np.median(start[c0:c1]) * zc, np.median(end[c0:c1]) * zc
+        width = (c1 - c0) * cell
+        if s0 <= p.door_max_sill:
+            sill = s0 if s0 >= 0.15 else 0.0  # raised-floor threshold vs. floor level
+            # Taller "doors" are wall hidden behind furniture or full-height passages, not door openings.
+            if 0.6 <= width <= 2.5 and 1.8 <= s1 - sill and s1 <= DOOR_MAX_HEAD:
+                found.append({"c0": c0, "c1": c1, "kind": "door", "sill": round(float(sill), 3),
+                              "height": round(float(s1 - sill), 3)})
+        elif 0.3 <= width <= 4.0 and occ[c0:c1, :round(s0 / zc)].any():
+            found.append({"c0": c0, "c1": c1, "kind": "window", "sill": round(float(s0), 3),
+                          "height": round(float(s1 - s0), 3)})
+    return found
 
 
 class _Footprint:
@@ -395,7 +457,9 @@ def _pair_faces(faces: list[_Face], st: Storey, p: ReconstructionParams, start_i
             o0, o1 = max(f.t0, g.t0), min(f.t1, g.t1)
             overlap = o1 - o0
             short = min(f.t1 - f.t0, g.t1 - g.t0)
-            if overlap <= 0 or overlap / short < 0.5:
+            long = max(f.t1 - f.t0, g.t1 - g.t0)
+            # A short plane just behind a long face (window recess, radiator niche) is not the wall's back face.
+            if overlap <= 0 or overlap / short < 0.5 or overlap / long < p.pair_min_overlap_long:
                 continue
             # The wall core is not scanned: require the slab between the faces to be (nearly) empty.
             lo_d, hi_d = sorted((f.d, g.d))
@@ -415,7 +479,7 @@ def _pair_faces(faces: list[_Face], st: Storey, p: ReconstructionParams, start_i
             t0, t1 = min(f.t0, g.t0), max(f.t1, g.t1)
             conf = 0.5 + 0.25 * min(f.coverage, g.coverage) + 0.25 * max(f.semantic, g.semantic)
             count = f.count + g.count
-            gaps = f.gaps + g.gaps
+            gaps = f.openings + g.openings
         else:
             used.add(i)
             thk, measured = p.default_thickness, False
@@ -423,13 +487,15 @@ def _pair_faces(faces: list[_Face], st: Storey, p: ReconstructionParams, start_i
             axis_d = f.d - side * thk / 2  # material is behind the face, away from the room
             t0, t1 = f.t0, f.t1
             conf = 0.3 + 0.2 * f.coverage + 0.2 * f.semantic
-            count, gaps = f.count, f.gaps
+            count, gaps = f.count, f.openings
         s = axis * axis_d + tang * t0
         e = axis * axis_d + tang * t1
         wid = f"W{start_id + len(walls)}"
         walls.append(Wall(wid, st.id, s.round(4).tolist(), e.round(4).tolist(), round(float(thk), 3),
                           st.elevation, st.height, measured, round(float(min(conf, 1.0)), 2), count))
-        gaps_by_wall[wid] = [(g0 - t0, g1 - t0) for g0, g1 in gaps]
+        # Absolute plan positions: wall ends move later (merging, snapping), so offsets are taken at the end.
+        gaps_by_wall[wid] = [{**o, "p0": (axis * axis_d + tang * o["t0"]).tolist(),
+                              "p1": (axis * axis_d + tang * o["t1"]).tolist()} for o in gaps]
     return walls, gaps_by_wall
 
 
@@ -494,8 +560,45 @@ def _snap_junctions(walls: list[Wall], p: ReconstructionParams) -> None:
 # ---------------------------------------------------------------------------------------------
 # Openings
 # ---------------------------------------------------------------------------------------------
-def _openings(pc: PointCloud, walls: list[Wall], gaps: dict, storeys: dict[str, Storey]) -> list[Opening]:
+def _wall_frame_points(pc: PointCloud, w: Wall, reach: float = 0.8) -> np.ndarray:
+    """Points within ``reach`` of the wall faces as (t along wall, signed offset from axis, z above base)."""
+    d = np.subtract(w.end, w.start) / max(w.length, 1e-9)
+    rel = pc.xyz[:, :2] - np.array(w.start)
+    t, o = rel @ d, rel @ np.array([-d[1], d[0]])
+    m = (t > -0.1) & (t < w.length + 0.1) & (np.abs(o) < w.thickness / 2 + reach)
+    return np.column_stack([t[m], o[m], pc.xyz[m, 2] - w.base])
+
+
+def _occluded_share(near: np.ndarray, w: Wall, t0: float, t1: float, sill: float, height: float,
+                    cell: float = 0.05, zc: float = 0.1) -> float:
+    """Share of an opening's (t, z) cells hidden by points in front of or behind the wall body.
+
+    A real opening is free space: at most a door leaf or a chair shows up in it. A face gap left by a
+    whiteboard, shelf or pipe run in front of the wall is covered by those objects instead.
+    """
+    t, o, z = near.T
+    m = ((t > t0) & (t < t1) & (z > sill + 0.05) & (z < sill + height - 0.05)
+         & (np.abs(o) > w.thickness / 2 + 0.04))
+    nt, nzc = max(int((t1 - t0) / cell), 1), max(int((height - 0.1) / zc), 1)
+    if not m.any():
+        return 0.0
+    ti = np.clip(((t[m] - t0) / cell).astype(int), 0, nt - 1)
+    zi = np.clip(((z[m] - sill - 0.05) / zc).astype(int), 0, nzc - 1)
+    grid = np.zeros((nt, nzc), dtype=bool)
+    grid[ti, zi] = True
+    return float(grid.mean())
+
+
+def _openings(pc: PointCloud, walls: list[Wall], gaps: dict, storeys: dict[str, Storey],
+              max_occluded: float = 0.5) -> list[Opening]:
     out: list[Opening] = []
+    frames: dict[str, np.ndarray] = {}
+
+    def occluded(w: Wall, t0: float, t1: float, sill: float, height: float) -> bool:
+        if w.id not in frames:
+            frames[w.id] = _wall_frame_points(pc, w)
+        return _occluded_share(frames[w.id], w, t0, t1, sill, height) > max_occluded
+
     if pc.labels is not None:
         for kind in ("door", "window"):
             sel = pc.labels == NAME_TO_ID[kind]
@@ -524,19 +627,25 @@ def _openings(pc: PointCloud, walls: list[Wall], gaps: dict, storeys: dict[str, 
                         ok = 0.6 <= width <= 2.5 and height <= w.height
                     else:
                         ok = 0.3 <= width <= 4.0 and 0.3 <= height <= w.height - 0.1
-                    if ok:
+                    if ok and not occluded(w, float(t0), float(t0 + width), float(z0), float(height)):
                         density = len(q) / max(width * height / 0.03**2, 1)
                         out.append(Opening("", w.id, kind, round(float(t0), 3), round(float(width), 3),
                                            round(float(z0), 3), round(float(min(height, w.height - 0.05)), 3),
                                            round(float(min(0.4 + density, 0.95)), 2), "semantic"))
     for w in walls:
-        for g0, g1 in gaps.get(w.id, []):
-            if g0 < 0 or g1 > w.length:
+        d = np.subtract(w.end, w.start) / max(w.length, 1e-9)
+        for g in gaps.get(w.id, []):
+            g0, g1 = sorted(float(np.dot(np.subtract(g[k], w.start), d)) for k in ("p0", "p1"))
+            g0, g1 = max(g0, 0.0), min(g1, w.length)
+            if g1 - g0 < 0.3:
                 continue
-            out.append(Opening("", w.id, "door", round(float(g0), 3), round(float(g1 - g0), 3), 0.0,
-                               round(min(2.1, w.height - 0.05), 3), 0.5, "gap"))
-    # De-duplicate overlapping openings on the same wall, keep the most confident.
-    out.sort(key=lambda o: -o.confidence)
+            if occluded(w, g0, g1, g["sill"], g["height"]):
+                continue  # the face is hidden behind a board, shelf or pipes, not open
+            out.append(Opening("", w.id, g["kind"], round(g0, 3), round(g1 - g0, 3), g["sill"],
+                               round(min(g["height"], w.height - g["sill"] - 0.05), 3), 0.5, "gap"))
+    # De-duplicate overlapping openings on the same wall. Openings measured in the wall face come first: their
+    # edges are exact, while label clusters spread over frames, leaves and whatever stands in the doorway.
+    out.sort(key=lambda o: (o.source != "gap", -o.confidence))
     kept: list[Opening] = []
     for o in out:
         if any(k.wall == o.wall and min(k.offset + k.width, o.offset + o.width) - max(k.offset, o.offset) > 0.2
@@ -598,6 +707,80 @@ def _slabs(pc: PointCloud, storeys: list[Storey], walls: list[Wall], p: Reconstr
         conf = round(min(0.5 + cov / 2, 0.95), 2)
         out.append(Slab(f"F{st.id}", st.id, "floor", coords, st.elevation, p.slab_thickness, conf))
         out.append(Slab(f"C{st.id}", st.id, "ceiling", coords, round(st.elevation + st.height, 3), 0.02, conf))
+        out += _secondary_levels(pc, st, p)
+    return out
+
+
+def _level_heights(z: np.ndarray, min_share: float) -> list[float]:
+    """Heights of horizontal surfaces holding at least ``min_share`` of the points (peaks 6 cm apart or more)."""
+    if len(z) < 100:
+        return []
+    hist, edges = _smooth_hist(z, 0.01, sigma=1.0)
+    centers = (edges[:-1] + edges[1:]) / 2
+    levels = []
+    for pk in _peaks(hist, height=0.01 * hist.max(), distance=6):
+        band = np.abs(z - centers[pk]) < 0.03
+        if band.mean() >= min_share:
+            levels.append(float(np.median(z[band])))
+    return levels
+
+
+def _level_regions(xy: np.ndarray, owner: np.ndarray, n_levels: int, cell: float, min_area: float):
+    """Per level, the plan polygons of the cells where that level has most points."""
+    import shapely
+
+    lo = xy.min(axis=0) - cell
+    ij = np.floor((xy - lo) / cell).astype(int)
+    shape = tuple(ij.max(axis=0) + 2)
+    counts = np.zeros((n_levels, *shape))
+    np.add.at(counts, (owner, ij[:, 0], ij[:, 1]), 1)
+    win = counts.argmax(axis=0)
+    has = counts.sum(axis=0) > 0
+    regions = {}
+    for k in range(n_levels):
+        g = has & (win == k)
+        g = ndimage.binary_opening(g, structure=np.ones((3, 3)))  # drop light fittings, ducts, sills
+        g = ndimage.binary_fill_holes(ndimage.binary_closing(g, structure=np.ones((5, 5))))
+        lab, n = ndimage.label(g)
+        polys = []
+        for r in range(1, n + 1):
+            ii, jj = np.nonzero(lab == r)
+            if len(ii) * cell**2 < min_area:
+                continue
+            boxes = shapely.box(lo[0] + ii * cell, lo[1] + jj * cell, lo[0] + (ii + 1) * cell, lo[1] + (jj + 1) * cell)
+            poly = shapely.union_all(boxes).simplify(cell * 1.5)
+            geoms = poly.geoms if poly.geom_type == "MultiPolygon" else [poly]
+            polys += [shapely.Polygon(gm.exterior) for gm in geoms if gm.area >= min_area]
+        regions[k] = polys
+    return regions
+
+
+def _secondary_levels(pc: PointCloud, st: Storey, p: ReconstructionParams) -> list[Slab]:
+    """Raised floors and lowered (suspended) ceilings inside a storey, one element per region."""
+    z, nz = pc.xyz[:, 2] - st.elevation, pc.normals[:, 2]
+    out = []
+    specs = (  # kind, mask, height of the main level, role
+        ("floor", (nz > 0.9) & (z > -0.1) & (z < 0.55), 0.0, "raised"),  # access floors; desks are higher
+        ("ceiling", (nz < -0.9) & (z > 1.8) & (z < st.height + 0.1), st.height, "suspended"),
+    )
+    for kind, m, main, role in specs:
+        zz, xy = z[m], pc.xyz[m, :2]
+        levels = [lv for lv in _level_heights(zz, p.level_min_share) if abs(lv - main) > 0.06]
+        if not levels:
+            continue
+        levels = [main] + levels
+        dz = np.abs(zz[:, None] - np.array(levels)[None, :])
+        owner, near = dz.argmin(axis=1), dz.min(axis=1) < 0.04
+        regions = _level_regions(xy[near], owner[near], len(levels), p.grid, p.level_min_area)
+        for k, lv in enumerate(levels[1:], start=1):
+            for poly in regions.get(k, []):
+                coords = [[round(x, 3), round(y, 3)] for x, y in list(poly.exterior.coords)[:-1]]
+                sid = f"{'F' if kind == 'floor' else 'C'}{st.id}-{sum(s.kind == kind for s in out) + 1}"
+                if kind == "floor":  # raised access floor: from the structural slab up to its walking surface
+                    out.append(Slab(sid, st.id, kind, coords, round(st.elevation + lv, 3),
+                                    round(max(lv, 0.03), 3), 0.6, role))
+                else:
+                    out.append(Slab(sid, st.id, kind, coords, round(st.elevation + lv, 3), 0.02, 0.6, role))
     return out
 
 
@@ -687,7 +870,7 @@ def reconstruct(pc: PointCloud, params: ReconstructionParams | None = None, name
         remapped[f"W{i}"] = all_gaps.get(w.id, [])
         w.id = f"W{i}"
     all_gaps = remapped
-    model.openings = _openings(pc, model.walls, all_gaps, st_by_id)
+    model.openings = _openings(pc, model.walls, all_gaps, st_by_id, p.max_occluded)
     model.slabs = _slabs(pc, model.storeys, model.walls, p)
     model.elements = _boxes(pc, model.storeys)
     if pc.labels is None:

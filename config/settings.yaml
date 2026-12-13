@@ -15,8 +15,8 @@ llm:
 embedding_model: "dengcao/Qwen3-Embedding-0.6B:Q8_0"   # document search (RAG), served by Ollama
 
 checkpoints: "./checkpoints"
-default_checkpoint: "pointnet2_smartlab_sim_finetuned.pth"          # used for segmentation
-base_checkpoint: "pointnet2_s3dis_transform_seg_x3_45_checkpoint.pth"  # start point for IFC fine-tuning
+default_checkpoint: "pointnet2_smartlab_scan_finetuned.pth"         # used for segmentation (SmartLab scan, pseudo-labels)
+base_checkpoint: "pointnet2_s3dis_transform_seg_x3_45_checkpoint.pth"  # start point for fine-tuning
 
 workspace: "./data/workspace"      # one folder per project/conversation
 host: "127.0.0.1"
