@@ -1,23 +1,24 @@
-paths:
-  default_docs: "./docs"
-  model_cache: "./models"
-
-embedding: "sentence-transformers/all-MiniLM-L6-v2"
+# OpenScan2BIM settings. Every key can be overridden with an environment variable,
+# e.g. OPENSCAN2BIM_LLM__MODEL=gemma4:e4b
 
 llm:
-  model_name: "meta-llama/Llama-3.2-3B-Instruct"
-              #"meta-llama/Llama-3.2-1B-Instruct"
-              #"meta-llama/Meta-Llama-3-8B-Instruct"
-              #"meta-llama/Llama-3.1-8B-Instruct"
-              #"google/gemma-1.1-2b-it" 
-              #"google/gemma-2-2b-it" #not working
-              #"microsoft/Phi-4-mini-instruct"
-              #"Qwen/Qwen2.5-0.5B-Instruct"
-              #"Qwen/Qwen2.5-1.5B-Instruct"
-              
-  device_map: "auto"
-  torch_dtype: "float16"
-  generation:
-    max_new_tokens: 256
-    temperature: 0.7
-    repetition_penalty: 1.1
+  host: "http://127.0.0.1:11434"   # local Ollama server
+  model: "gemma4:e4b"              # tools + thinking, ~3.2 GB VRAM at 16k ctx: fits next to segmentation
+  alternatives: ["qwen3.5:latest"] # 9.7B, deeper reasoning, ~6 GB VRAM; selectable in the UI
+  # Measured with scripts/eval_agent.py (16 queries, 2026-12-13): gemma4:e4b 100% tool selection,
+  # median 7.2 s/turn; qwen3.5 94%, median 14.8 s/turn.
+  think: true                      # show the model's reasoning in the UI
+  num_ctx: 16384
+  temperature: 0.6
+  keep_alive: "30m"
+
+embedding_model: "dengcao/Qwen3-Embedding-0.6B:Q8_0"   # document search (RAG), served by Ollama
+
+checkpoints: "./checkpoints"
+default_checkpoint: "pointnet2_smartlab_sim_finetuned.pth"          # used for segmentation
+base_checkpoint: "pointnet2_s3dis_transform_seg_x3_45_checkpoint.pth"  # start point for IFC fine-tuning
+
+workspace: "./data/workspace"      # one folder per project/conversation
+host: "127.0.0.1"
+port: 8765
+viewer_max_points: 1500000
