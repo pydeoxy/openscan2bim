@@ -24,6 +24,32 @@ Branch: `openscan2bim`. Resume by reading this file and continuing with the firs
 - [x] Workspace/projects, pipeline stages, viewer binary exports (`workspace.py`, `pipeline.py`, `viewer.py`)
 - [x] Synthetic-room regression tests (`tests/test_scan2bim.py`, 9 passing)
 
+## Phase 2b — reconstruction accuracy (2026-12-13) ✅
+Measured on the SmartLab scan against the scan itself, with `docs/smartLab.ifc` registered as a reference.
+- [x] Raised floors and suspended ceilings: secondary horizontal levels per storey -> extra IfcSlab / IfcCovering
+      (`role` on `Slab`). Floor points within 50 mm 73% -> 95%; ceiling points > 200 mm off 24% -> 10%.
+- [x] Openings from wall-face occupancy with measured sill/head; door vs window by sill height; gaps hidden
+      behind objects in front of the wall rejected. Doors matching the design 3/6 (3 false) -> 4/6 (0 false).
+- [x] Door gaps under a suspended ceiling no longer split walls (lintel-aware gap merge).
+- [x] Opening offsets stored as plan positions, so they stay put when wall ends are snapped.
+- [x] Furniture faces rejected (wall must be continuous at 2.0-2.4 m unless it continues a wall line).
+- [x] Thin back-face pairs need 40% overlap of the longer face (window recess no longer sets wall thickness).
+- [x] QA reverse check: share of model surface backed by scan points, per element, unsupported elements listed.
+
+## Phase 2c — segmentation accuracy (2026-12-14) ✅
+Scored on a held-out strip of the SmartLab scan against labels built from its verified geometry.
+- [x] Root cause: the S3DIS base checkpoint was trained on 1 m blocks with per-block NormalizeScale, but
+      inference fed the whole floor in metres. Block inference is now the default (`predict.segment`).
+      Rotating the scan by 90° (sim fine-tune frame mismatch) was tested and is *not* a cause.
+- [x] Pseudo-labels for the real scan from its reconstruction + registered design IFC (`pseudo_label.py`,
+      `scan2bim/register.py`: 2D ICP over 8 orientations, 31 mm RMSE on SmartLab).
+- [x] `finetune_on_scan`: block protocol, ignore unlabelled, sqrt class weights, x/y feature shift 1.0 (stops
+      memorising positions: held-out mIoU 0.48 -> 0.56). Agent tool `finetune_segmentation` now uses it.
+- [x] Held-out strip, shipped path: mIoU 0.45 (old default) -> 0.61; wall 0.71 -> 0.75, ceiling 0.54 -> 0.88,
+      door 0.00 -> 0.39, window 0 -> 0. Clutter share of the scan 45% -> 23%.
+- [x] Label-based openings get the occlusion test and lose to gap-based openings when they overlap
+      (better labels had produced 5 false doors and 6 false windows).
+
 ## Phase 3 — agent ✅
 - [x] Ollama (qwen3.5) via langchain-ollama, reasoning stream, LLM unloaded before GPU stages
 - [x] LangGraph agent with 16 typed tools, SQLite checkpointer, event runner (`agent/graph.py`, `agent/runner.py`)
@@ -40,12 +66,14 @@ Branch: `openscan2bim`. Resume by reading this file and continuing with the firs
 - [x] README rewrite, run instructions, limitations
 
 ## Known limitations / notes
-- Door/window *semantic* detection is limited by the PointNet++ model (it rarely predicts window/door); geometric lintel-gap detection fills in doors.
+- Door/window *semantic* detection is limited by the PointNet++ model (it rarely predicts window/door; inner SmartLab partitions are ~98% `clutter`); openings come from geometry. Windows behind blinds are missed.
 - `checkpoints/pointnet2_smartlab_sim_finetuned.pth` had uncommitted local changes before this work; left unstaged on purpose.
 - `ifctester` (IDS) not installed: its `odfpy` dependency failed to build in this sandbox.
 
 ## Possible next steps
-- Window detection from geometry (holes in wall faces at sill height), curved walls, stairs, multi-storey tuning
+- Windows in segmentation (still IoU 0): needs window examples beyond one building, or a glass-aware feature
+- Design-informed reconstruction: register the design IFC and fit its elements to the scan
+- Curved walls, stairs, multi-storey tuning
 - Newer segmentation backbone (e.g. Point Transformer V3) if its CUDA extensions become installable on Windows
 - IDS validation with `ifctester` (blocked here by an `odfpy` build issue)
 - Git LFS for `checkpoints/*.pth`; rename the GitHub repository to `openscan2bim`

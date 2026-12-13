@@ -33,7 +33,7 @@ class Settings(BaseSettings):
 
     workspace: Path = ROOT / "data" / "workspace"
     checkpoints: Path = ROOT / "checkpoints"
-    default_checkpoint: str = "pointnet2_smartlab_sim_finetuned.pth"
+    default_checkpoint: str = "pointnet2_smartlab_scan_finetuned.pth"
     base_checkpoint: str = "pointnet2_s3dis_transform_seg_x3_45_checkpoint.pth"
     embedding_model: str = "dengcao/Qwen3-Embedding-0.6B:Q8_0"
     llm: LLMSettings = LLMSettings()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +26,7 @@ class ElementDeviation:
     mean: float
     p95: float
     loa: str
+    support: float = 1.0  # share of the element's surface with a scan point within 5 cm
 
 
 @dataclass
@@ -38,11 +39,17 @@ class QAReport:
     loa: str
     bands: dict[str, float]  # share of points per LOA band
     elements: list[ElementDeviation]
+    model_support: float = 1.0  # share of the model surface with a scan point within 5 cm (reverse check)
+    unsupported: list[str] = field(default_factory=list)  # elements with almost no scan evidence
 
     def summary(self) -> str:
-        return (f"{self.points_compared:,} scan points compared; {100 * self.coverage:.1f}% explained by the model. "
+        text = (f"{self.points_compared:,} scan points compared; {100 * self.coverage:.1f}% explained by the model. "
                 f"Deviation mean {1000 * self.mean:.1f} mm, median {1000 * self.median:.1f} mm, "
-                f"95th pct {1000 * self.p95:.1f} mm -> overall {self.loa}.")
+                f"95th pct {1000 * self.p95:.1f} mm -> overall {self.loa}. "
+                f"{100 * self.model_support:.0f}% of the model surface is backed by scan points")
+        if self.unsupported:
+            text += f"; no scan evidence for {', '.join(self.unsupported[:8])}"
+        return text + "."
 
 
 def _loa(p95: float) -> str:
@@ -81,7 +88,7 @@ def _sample_ifc(ifc_path: str | Path, spacing: float = 0.02):
 def deviation_analysis(pc: PointCloud, ifc_path: str | Path, max_distance: float = 0.3,
                        max_points: int = 400_000) -> tuple[QAReport, np.ndarray]:
     """Distances from scan points (source frame) to the model surface. Returns report + per-point distance."""
-    xyz = pc.xyz
+    xyz = all_xyz = pc.xyz
     if pc.labels is not None:  # compare only points of classes the model represents
         from openscan2bim.segmentation.labels import NAME_TO_ID
 
@@ -91,7 +98,12 @@ def deviation_analysis(pc: PointCloud, ifc_path: str | Path, max_distance: float
     if pc.meta.get("to_source"):
         T = np.array(pc.meta["to_source"])
         xyz = xyz @ T[:3, :3].T + T[:3, 3]
+        all_xyz = all_xyz @ T[:3, :3].T + T[:3, 3]
     samples, owner, elements = _sample_ifc(ifc_path)
+    # Reverse check over every scan point: model surface that nothing in the scan supports is invented.
+    # Walls are scanned from one side only, so about half of an exterior wall's surface is unsupported.
+    back, _ = cKDTree(all_xyz).query(samples, k=1, distance_upper_bound=0.05, workers=-1)
+    backed = np.isfinite(back)
     dist, idx = cKDTree(samples).query(xyz, k=1, distance_upper_bound=max_distance, workers=-1)
     associated = np.isfinite(dist)
     d = dist[associated]
@@ -108,16 +120,21 @@ def deviation_analysis(pc: PointCloud, ifc_path: str | Path, max_distance: float
     per = []
     own = owner[idx[associated]]
     dd = dist[associated]
+    support = np.bincount(owner, weights=backed, minlength=len(elements)) / np.maximum(
+        np.bincount(owner, minlength=len(elements)), 1)
+    unsupported = [e.Name or e.GlobalId for i, e in enumerate(elements)
+                   if support[i] < 0.1 and not e.is_a("IfcDoor") and not e.is_a("IfcWindow")]
     for i, e in enumerate(elements):
         m = own == i
         if m.sum() < 20:
             continue
         p = float(np.percentile(dd[m], 95))
         per.append(ElementDeviation(e.GlobalId, e.Name or "", e.is_a(), int(m.sum()),
-                                    round(float(dd[m].mean()), 4), round(p, 4), _loa(p)))
+                                    round(float(dd[m].mean()), 4), round(p, 4), _loa(p), round(float(support[i]), 3)))
     per.sort(key=lambda x: -x.p95)
     report = QAReport(len(xyz), round(float(associated.mean()), 4), round(float(d.mean()), 4),
-                      round(float(np.median(d)), 4), round(p95, 4), _loa(p95), bands, per)
+                      round(float(np.median(d)), 4), round(p95, 4), _loa(p95), bands, per,
+                      round(float(backed.mean()), 4), unsupported)
     full = np.where(associated, dist, np.nan).astype(np.float32)
     if pc.labels is not None:
         out = np.full(len(pc), np.nan, dtype=np.float32)
@@ -192,10 +209,11 @@ def write_report(path: str | Path, model: BuildingModel, qa: QAReport | None, ex
     if qa:
         lines += ["", "## Accuracy", qa.summary(), "", "| LOA band | share of points |", "|---|---|"]
         lines += [f"| {k} | {100 * v:.1f}% |" for k, v in qa.bands.items()]
-        lines += ["", "### Elements with the largest deviation", "", "| element | class | points | mean (mm) | p95 (mm) | LOA |",
-                  "|---|---|---|---|---|---|"]
-        lines += [f"| {e.name} | {e.ifc_class} | {e.points} | {1000 * e.mean:.1f} | {1000 * e.p95:.1f} | {e.loa} |"
-                  for e in qa.elements[:15]]
+        lines += ["", "### Elements with the largest deviation", "",
+                  "| element | class | points | mean (mm) | p95 (mm) | LOA | surface backed by scan |",
+                  "|---|---|---|---|---|---|---|"]
+        lines += [f"| {e.name} | {e.ifc_class} | {e.points} | {1000 * e.mean:.1f} | {1000 * e.p95:.1f} | {e.loa} "
+                  f"| {100 * e.support:.0f}% |" for e in qa.elements[:15]]
     if extras:
         lines += ["", "## Run details", "", "```json", json.dumps(extras, indent=2, default=str), "```"]
     Path(path).write_text("\n".join(lines), encoding="utf-8")
