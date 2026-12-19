@@ -65,6 +65,32 @@ Scored on a held-out strip of the SmartLab scan against labels built from its ve
 ## Phase 5 — docs ✅
 - [x] README rewrite, run instructions, limitations
 
+## Phase 6 — multi-view vision labels (branch `vision-labels`, 2026-12-19) 🚧
+Goal: more building-element classes than S3DIS's 13, from the scanner's own photos. PointNet++ stays.
+- [x] E57 photos: `docs/SmartLab_2024_E57_Single_5mm.e57` holds 27 stations x 6 cube faces (5120², 90°), but
+      the Register360 export zeroed every station position and heading.
+- [x] Pose recovery (`vision/e57_images.py`, `scripts/recover_e57_poses.py`): cloud panoramas rendered on the
+      GPU vs photo panoramas, masked NCC over heading by FFT, NCC scaled by sqrt(coverage) (else poses drift
+      to the cloud edge), second pass over the full height for raised setups. 25/27 stations reliable
+      (photo/point colour correlation 0.77-0.94 per face), ~25 s per station. Station 13 (white bathroom) and
+      25 (borderline margin) are skipped.
+- [x] 2D: OWLv2-large (all prompts in one pass) + SAM 2.1-large masks (`vision/segmenters.py`; Grounding
+      DINO selectable). SAM 3 is gated on Hugging Face (no access yet); it would fit the same interface.
+- [x] Lifting (`vision/labeller.py`): projection into each face, coarse z-buffer visibility, distance-weighted
+      votes over views, share threshold, per-class DBSCAN objects with IFC class; thin-class mask dilation;
+      "door" lifted > 0.6 m off the floor -> window. Extended label ids 13-28 in `segmentation/labels.py`.
+- [x] SmartLab run: 150 photos, 94% of points seen, 5.5 min; 20 classes, e.g. 49 sockets/switches,
+      25 sensors, 22 pipe runs, 18 lights, 17 duct runs, 12 tanks, 4 screens.
+- [x] Eval vs `docs/smartLab.ifc` (`scripts/eval_vision_labels.py`), vision / PointNet++ (scan fine-tuned):
+      doors 5/6 / 6/6, windows 0/4 / 3/4, lights 4/11 / -, wall devices 16/50 / -, furniture 8/14 / 3/14.
+      The design's ducts and pipes do not match the as-built ones (labelled ducts at 2.9-3.3 m, design
+      ducts mostly 2.0-2.6 m and elsewhere), so MEP precision against the IFC is not meaningful.
+- [ ] Windows: blinds and dark glass score low in OWLv2; take doors/windows from PointNet++/geometry.
+- [ ] Pipes: detected in 2D but few points per pipe at 2 cm; try the 5 mm source cloud near masks.
+- [ ] Cache per-face masks so lifting parameters can be tuned without re-running the models.
+- [ ] Pipeline integration: `segment(method=...)`, fusion with PointNet++/geometry, agent tool, viewer layer,
+      IFC export of vision objects.
+
 ## Known limitations / notes
 - Door/window *semantic* detection is limited by the PointNet++ model (it rarely predicts window/door; inner SmartLab partitions are ~98% `clutter`); openings come from geometry. Windows behind blinds are missed.
 - `checkpoints/pointnet2_smartlab_sim_finetuned.pth` had uncommitted local changes before this work; left unstaged on purpose.

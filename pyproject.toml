@@ -47,6 +47,13 @@ dev = ["pytest>=8.3", "httpx>=0.28", "ruff>=0.9"]
 [project.scripts]
 openscan2bim = "openscan2bim.cli:main"
 
+[project.optional-dependencies]
+vision = [
+    # Multi-view labelling: Grounding DINO + SAM 2.1 (Apache-2.0), SAM 3 when its weights are accessible
+    "transformers>=5.0",
+    "torchvision==0.26.0",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -60,6 +67,7 @@ find-links = ["https://data.pyg.org/whl/torch-2.11.0+cu128.html"]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu128" }]
+torchvision = [{ index = "pytorch-cu128" }]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"

@@ -28,10 +28,35 @@ NAME_TO_ID = {name: i for i, name in enumerate(CLASS_NAMES)}
 STRUCTURAL = {"ceiling", "floor", "wall", "beam", "column", "window", "door"}
 FURNITURE = {"table", "chair", "sofa", "bookcase", "board"}
 
+# Building-element classes beyond S3DIS, produced by the multi-view vision labeller (never by PointNet++,
+# whose output stays 0..12). Ids are stable: append, never renumber.
+EXTENDED_LABELS: dict[int, tuple[str, tuple[float, float, float]]] = {
+    13: ("radiator", (0.90, 0.30, 0.10)),
+    14: ("light", (1.00, 0.95, 0.40)),
+    15: ("pipe", (0.80, 0.55, 0.20)),
+    16: ("duct", (0.60, 0.70, 0.75)),
+    17: ("air_terminal", (0.30, 0.80, 0.90)),
+    18: ("cable_tray", (0.45, 0.45, 0.20)),
+    19: ("electrical_panel", (0.85, 0.20, 0.55)),
+    20: ("socket_switch", (0.95, 0.60, 0.80)),
+    21: ("sensor", (0.40, 0.90, 0.40)),
+    22: ("fire_equipment", (0.95, 0.10, 0.10)),
+    23: ("tank", (0.70, 0.20, 0.20)),
+    24: ("sanitary", (0.70, 0.90, 1.00)),
+    25: ("cabinet", (0.55, 0.35, 0.15)),
+    26: ("screen", (0.15, 0.15, 0.35)),
+    27: ("stair", (0.60, 0.40, 0.70)),
+    28: ("railing", (0.35, 0.60, 0.35)),
+}
+ALL_LABELS = {**LABELS, **EXTENDED_LABELS}
+ALL_CLASS_NAMES = [ALL_LABELS[i][0] for i in range(len(ALL_LABELS))]
+ALL_NAME_TO_ID = {name: i for i, name in enumerate(ALL_CLASS_NAMES)}
+ALL_COLOR_MAP = np.array([ALL_LABELS[i][1] for i in range(len(ALL_LABELS))], dtype=np.float32)
+
 
 def colors_for(labels: np.ndarray) -> np.ndarray:
-    """RGB colors in [0, 1] for an array of label ids."""
-    return COLOR_MAP[np.asarray(labels, dtype=np.int64)]
+    """RGB colors in [0, 1] for an array of label ids (base or extended)."""
+    return ALL_COLOR_MAP[np.asarray(labels, dtype=np.int64)]
 
 
 def labels_from_colors(colors: np.ndarray) -> np.ndarray:
